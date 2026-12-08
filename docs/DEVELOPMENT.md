@@ -2,7 +2,7 @@
 
 面向想改代码、或在游戏更新后重新对齐符号的人。玩家看仓库根目录的 README 即可。
 
-当前对齐：游戏 **1.2.8** / BepInEx **6.0.0-be.785** / .NET SDK 8。
+当前构建使用游戏 **1.3.2**、BepInEx **6.0.0-be.785** 和 .NET SDK 8。
 
 ---
 
@@ -85,7 +85,7 @@ hook / StageWatcher ──► DamageTracker ──┬─► CombatParser（本�
 导入： EventLogReader ──► CombatParser（新会话）──► 战斗记录
 ```
 
-分段（关卡名 / `b_StageStart` / 空闲时间 / 手动重置）、归因、分桶全在 `CombatParser` 里。
+分段（关卡名 / 关卡进入运行状态 / 空闲时间 / 手动重置）、归因、分桶全在 `CombatParser` 里。
 实时和导入用的是**同一个解析器**，所以面板上的数字和日后导入同一份日志的数字逐项一致；
 解析器加了新维度或改了规则，旧日志重新导入也按新的算。事件里只装原始事实，判定依据
 （比如治疗的两个标志位和所在括号）一并记下。格式与兼容规则见 [eventlog.md](eventlog.md)。

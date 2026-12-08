@@ -10,7 +10,9 @@ Every setting can be changed in game. The interface text follows the game's lang
 
 **Read-only statistics. It never modifies any game value.**
 
-Currently aligned with game **1.2.8**, BepInEx **6.0.0-be.785**.
+Built for game **1.3.2** with BepInEx **6.0.0-be.785**.
+
+If you ran plugin 0.4.1 on game 1.3.2, it may have turned off **Split by stage**. Turn it back on in the plugin settings to record a separate encounter for each stage.
 
 ![Overlay and combat log window](docs/images/preview-en.png)
 

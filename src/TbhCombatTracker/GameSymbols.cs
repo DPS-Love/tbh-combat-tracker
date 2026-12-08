@@ -28,6 +28,7 @@ global using GHeroActiveSkill = TaskbarHero.Combat.HeroActiveSkill;
 global using GExplosiveBolt = TaskbarHero.Combat.Projectile.HunterExplosiveBolt;
 global using GStageManager = TaskbarHero.StageManager;
 global using GStageState = TaskbarHero.EStageState;
+global using GStageRunState = TaskbarHero.EStageRunState;
 global using GUiStage = TaskbarHero.UI_Stage;
 global using GHeroInfoData = TaskbarHero.Data.HeroInfoData;
 global using GSkillInfoData = TaskbarHero.Data.SkillInfoData;
@@ -37,7 +38,7 @@ global using GUnitHealth = global::pp;      // UnitHealth     ← 编译器生�
 global using GHeroHealth = global::pl;      // HeroHealth     ← : GUnitHealth，唯一的 private Hero 字段，且覆写了 ChangeHp
 global using GMonsterHealth = global::pn;   // MonsterHealth  ← : GUnitHealth，唯一的 private Monster 字段，不覆写 ChangeHp
 global using GLoc = global::oa;             // 本地化包装     ← 五个 [Extension] static string 方法的静态类
-global using GHealField = global::bhh;      // 治疗场         ← PriestSanctuary 偏移 0x80 的字段类型
+global using GHealField = global::bka;      // 治疗场         ← PriestSanctuary 偏移 0x80 的字段类型
 
 using System;
 
@@ -62,25 +63,25 @@ namespace TbhCombatTracker
         /// <summary>UnitHealth.ChangeHp(float delta, Unit source)：负 = 伤害，正 = 治疗。
         /// 判据：(float, Unit) 这个签名在 UnitHealth 上唯一。HeroHealth 覆写了它，要单独挂。</summary>
         [Hook(typeof(GUnitHealth), typeof(GHeroHealth))]
-        public const string ChangeHp = "gxf";
+        public const string ChangeHp = "hby";
 
         /// <summary>TakeDamage(DamageInfo, bool)。判据：Hero / Monster 各自覆写且 RVA 互异。
         /// 同签名还有一个 Hero / Monster 共用同一段机器码的——那是 IDamageable 的转发器，绝不能挂。</summary>
         [Hook(typeof(GMonster), typeof(GHero), typeof(GUnit))]
-        public const string TakeDamage = "gvu";
+        public const string TakeDamage = "hal";
 
         /// <summary>Unit 的击杀方法 bool (Unit)。判据：唯一既收 Unit 参数、又调用恢复总入口的方法。</summary>
         [Hook(typeof(GUnit))]
-        public const string OnKilled = "gwm";
+        public const string OnKilled = "hbd";
 
         /// <summary>所有生命恢复的总入口 (float, bool, bool)。判据：同签名的几个候选里唯一有调用点的，
         /// 且其中 2 处来自 TakeDamage、1 处来自 OnKilled——历次更新这个分布都没变。</summary>
         [Hook(typeof(GUnitHealth))]
-        public const string HealFunnel = "hcy";
+        public const string HealFunnel = "hiq";
 
         /// <summary>技能执行入口 override void ()。判据：PriestHeal / PriestSanctuary 各自覆写、RVA 互异。</summary>
         [Hook(typeof(GPriestHeal), typeof(GPriestSanctuary))]
-        public const string SkillExecute = "nrx";
+        public const string SkillExecute = "pin";
 
         /// <summary>每个技能生成自己 DamageInfo 的惰性工厂。名字没被混淆。</summary>
         [Hook(typeof(GActiveSkill), typeof(GExplosiveBolt))]
@@ -89,28 +90,28 @@ namespace TbhCombatTracker
         // ------------------------------------------------------------ 字段 / 属性访问器
         // 全部允许传 null，返回 null。混淆的成员名只出现在这几行的右边。
 
-        /// <summary>HeroHealth 服务的那个 Hero。判据：HeroHealth 上唯一的 Hero 字段（偏移 0x58）。</summary>
-        public static GHero HeroOf(GHeroHealth health) => health?.beff;
+        /// <summary>HeroHealth 服务的那个 Hero。判据：HeroHealth 上唯一的 Hero 字段（偏移 0x60）。</summary>
+        public static GHero HeroOf(GHeroHealth health) => health?.bfxt;
 
         /// <summary>技能的施法者。判据：ActiveSkill 偏移 0x38 的 Unit 字段（HeroActiveSkill 0x78 还有一份 Hero，同一个人）。
         /// ⚠ 1.2.8 里旧名 bizb 还在，但成了 0x2C 的 int——按名字查存在与否会误判，必须核对类型和偏移。</summary>
-        public static GUnit OwnerOf(GActiveSkill skill) => skill?.bizd;
+        public static GUnit OwnerOf(GActiveSkill skill) => skill?.bltc;
 
         /// <summary>「治愈」这次的目标。判据：PriestHeal 偏移 0x80 的 Hero 字段——施法者在基类里已有两份，
         /// 子类这份只能是目标；PriestSanctuary 同一偏移放的是治疗场对象。**不是施法者，别拿去归因。**</summary>
-        public static GHero HealTargetOf(GPriestHeal skill) => skill?.birl;
+        public static GHero HealTargetOf(GPriestHeal skill) => skill?.bllf;
 
         /// <summary>英雄的静态数据（职业、名字键）。判据：Hero.cache（未混淆）的类型上唯一的 HeroInfoData 字段（0x30）。</summary>
-        public static GHeroInfoData HeroInfoOf(GHero hero) => hero?.cache?.bgtc;
+        public static GHeroInfoData HeroInfoOf(GHero hero) => hero?.cache?.bjcy;
 
         /// <summary>技能的静态数据（名字键）。判据：ActiveSkill.skillCache（未混淆）的类型上唯一的 SkillInfoData 字段（0x10）。</summary>
-        public static GSkillInfoData SkillInfoOf(GActiveSkill skill) => skill?.skillCache?.bgus;
+        public static GSkillInfoData SkillInfoOf(GActiveSkill skill) => skill?.skillCache?.bjfa;
 
         /// <summary>查本地化表，返回玩家当前语言。判据：GLoc 五个方法在 dump 里的顺序
         /// 对应 1.01.05 的 gft/gfu/gfv/gfw/gfx，第三个是走本地化表的那个。</summary>
-        public static string Localized(string key) => GLoc.gkf(key);
+        public static string Localized(string key) => GLoc.gnh(key);
 
         /// <summary>英文源文本，只作兜底。判据：五个方法里的第一个。</summary>
-        public static string SourceText(string key) => GLoc.gkd(key);
+        public static string SourceText(string key) => GLoc.gnf(key);
     }
 }

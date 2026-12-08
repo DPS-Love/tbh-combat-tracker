@@ -1,15 +1,14 @@
 # Task Bar Hero — 逆向符号表
 
 > 来源：Il2CppDumper v6.7.46 对 `GameAssembly.dll` + `global-metadata.dat` 的 dump
-> 游戏版本：**1.2.8**（`Version.txt`）／Unity **6000.0.72f1** ／ IL2CPP ／ metadata v31
+> 游戏版本 **1.3.2**（`Version.txt`）／Unity **6000.0.72f1** ／ IL2CPP ／ metadata v31
 >
 > 1.01.05 → 1.2.0 混淆名**全部变了**，重定位过程见第 11 节；
 > 1.2.0 → 1.2.2 只有**字段名整体平移**，见第 12 节；
 > 1.2.2 → 1.2.4 类型名和方法名又都动了，见第 13 节；
 > 1.2.4 → 1.2.6 又全动了一遍，见第 14 节；
 > 1.2.6 → 1.2.8 方法名一个没动，只有字段名平移，见第 15 节。
-> **正文里的名字是 1.2.2 的**，第 15 节的对照表才是当前值——正文不再逐版改写，
-> 结构（谁是转发器、谁覆写了谁、偏移量）才是这份文档的价值。
+> 1.2.8 → 1.3.2 的方法、字段和关卡状态变化见第 16 节。正文保留 1.2.2 的示例。
 
 ## 0. 混淆规律（重要）
 
@@ -630,3 +629,25 @@ pl.bdvr 改名 → HealFunnel_Pre 里一行调试日志读它 → MissingMethodE
 
 v0.2.5 装在 1.2.8 上的表现：12 个 hook 全部挂上（方法名没变），但四个字段访问器在 JIT 时抛
 MissingMethodException，被各自的 try/catch 接住——英雄识别、技能名、治疗目标都退回兜底文本，游戏不受影响。
+
+## 16. 1.2.8 → 1.3.2
+
+本机 1.3.2 启动日志中，0.4.1 的 11 个战斗采集入口只成功加载了两个 `AttackDamage`。旧版还因读取 `StageManager.b_StageStart` 报错而关闭了按关卡分段。0.4.2 使用以下映射。
+
+| 用途 | 1.2.8 | 1.3.2 |
+|---|---|---|
+| 实际生命变化（基础控制器 / 英雄覆写） | `pp.gxf` / `pl.gxf` | `pp.hby` / `pl.hby` |
+| 伤害分类（Unit / Hero / Monster） | `gvu` | `hal` |
+| 击杀 / 恢复入口 | `Unit.gwm` / `pp.hcy` | `Unit.hbd` / `pp.hiq` |
+| 牧师治愈 / 圣域执行 | `nrx` | `pin` |
+| 英雄生命控制器对应的英雄 | `pl.beff` | `pl.bfxt`，偏移由 0x58 变为 0x60 |
+| 施法者 / 治愈目标 | `ActiveSkill.bizd` / `PriestHeal.birl` | `ActiveSkill.bltc` / `PriestHeal.bllf` |
+| 英雄 / 技能静态数据 | `wj.bgtc` / `wo.bgus` | `xs.bjcy` / `xx.bjfa` |
+| 圣域治疗场类型 | `bhh` | `bka` |
+| 当前语言 / 源文本 | `oa.gkf` / `oa.gkd` | `oa.gnh` / `oa.gnf` |
+
+`pp.hiq(float, bool, bool)` 的直接调用中有两处来自伤害结算、一处来自击杀，符合恢复归因的既有判据。11 个生产采集入口的原生实现均唯一。暴击沿用 `DamageInfo.IsCritical`，新增的 `CanCritical` 表示能否暴击。
+
+关卡开始信号取 `StageManager._stageRunState == EStageRunState.RUNNING`，准备和失败时均为假。v1 日志用 `S|start|0/1` 记录变化，`stageState` 负责关内波次。旧版读取出错时会保存 `SegmentByStage=false`，新版只在当前会话回退到空闲分段。
+
+实机验证中，关卡 3-2 第一段持续 285.5 秒，实时统计与日志回放均显示输出 67.83M、承伤 12.12K、治疗 1.85M。自动重打后单独生成了「关卡 3-2 #2」。游侠、牧师、猎人的职业与名称均已识别。

@@ -30,7 +30,7 @@ namespace TbhCombatTracker
         public const double DebounceSeconds = 1.5;
 
         /// <summary>
-        /// b_StageStart 切段之后这么久之内到达的关卡名变化，视为同一次换关：给刚切的段改名，
+        /// 开始信号切段之后这么久之内到达的关卡名变化，视为同一次换关：给刚切的段改名，
         /// 而不是再切一段。游戏是先翻标志、后刷新关卡名文本还是相反，两种顺序都见过，不能押一边。
         /// </summary>
         public const double RelabelWindowSeconds = 4.0;
@@ -299,21 +299,21 @@ namespace TbhCombatTracker
             if (t - c.LastActivityTime >= idle) Roll(t);
         }
 
+        // 游戏初始化时会短暂显示 "Stage {0}-{1}"。采集新日志和读取旧日志共用这项判断。
+        internal static bool IsResolvedStageName(string name) => !string.IsNullOrEmpty(name)
+            && name.IndexOf("{0}", StringComparison.Ordinal) < 0
+            && name.IndexOf("{1}", StringComparison.Ordinal) < 0;
+
         /// <summary>
         /// 关卡名变了就是换关卡。
         ///
         /// 【踩过的坑】最早用波次状态 <c>EStageState</c> 进入 MONSTERSPAWN 当分段点，结果每波刷怪都切一次——
         /// 那个状态机描述的是关卡内的波次循环，不是关卡边界。现在只认两个关卡级信号：
-        /// 关卡名变化，和 <c>b_StageStart</c> 由 false 变 true。
+        /// 关卡名变化，和关卡进入运行状态。
         /// </summary>
         private void OnStageName(double t, string name)
         {
-            if (string.IsNullOrEmpty(name) || name == _lastStageName) return;
-
-            // 本地化还没填充时读到的是模板（实测见过 "Stage {0}-{1}"），那不是真的换关卡
-            if (name.IndexOf("{0}", StringComparison.Ordinal) >= 0 ||
-                name.IndexOf("{1}", StringComparison.Ordinal) >= 0)
-                return;
+            if (name == _lastStageName || !IsResolvedStageName(name)) return;
 
             var prev = _lastStageName;
             _lastStageName = name;
@@ -335,7 +335,7 @@ namespace TbhCombatTracker
         }
 
         /// <summary>
-        /// 切一段。<paramref name="changedName"/> 是关卡名变化触发时的新名字；由 b_StageStart 触发时为 null，
+        /// 切一段。<paramref name="changedName"/> 是关卡名变化触发时的新名字；由开始信号触发时为 null，
         /// 此时用最近读到的关卡名——自动重复挑战同一关时名字不会变，但名字是已知的，
         /// 不该退回「关卡 #n」这种计数，而是给同名的段编序号（关卡 3-2、关卡 3-2 #2 …）。
         /// </summary>

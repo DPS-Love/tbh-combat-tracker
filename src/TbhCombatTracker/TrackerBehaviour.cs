@@ -29,15 +29,15 @@ namespace TbhCombatTracker
         private void Update()
         {
             // StageWatcher 的静态字段是游戏类型，游戏更新改了名的话，类本身都加载不了，
-            // 异常会在这个调用点抛（Tick 里的 try/catch 根本跑不到）。接住并停用，
-            // 热键和面板绘制必须继续。
+            // 在调用点隔离类型加载和关卡信号读取异常，继续处理热键和界面。
             if (!_stageWatcherBroken)
             {
                 try { StageWatcher.Tick(); }
                 catch (Exception e)
                 {
                     _stageWatcherBroken = true;
-                    Mod.Log.Warning($"关卡分段不可用（游戏类型可能已变）：{e.GetType().Name}");
+                    Mod.Log.Warning($"读取关卡信号失败，本局改为按空闲时间分段：{e}");
+                    DamageTracker.DisableStageSegmentation();
                 }
             }
 

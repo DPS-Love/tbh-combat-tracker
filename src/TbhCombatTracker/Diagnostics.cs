@@ -45,22 +45,26 @@ namespace TbhCombatTracker
         /// </summary>
         private static readonly HashSet<string> SafeToPatch = new HashSet<string>
         {
-            // 游戏 1.2.8 —— python tools/safe-hooks.py --csharp --types pp pn pl Monster PriestHeal HeroActiveSkill bhh
-            "pp.hct", "pp.hcz", "pp.gxb", "pp.hcr", "pp.hcs", "pp.gxe",
-            "pp.hcy", "pp.mpj", "pp.mks", "pp.gxa", "pp.hcx", "pp.mto",
-            "pp.dvf", "pp.fcd", "pp.mov", "pp.eud", "pp.hjf", "pp.ffx",
-            "pp.lbn", "pp.fjj", "pp.jfh", "pp.hcq", "pp.gxf", "pp.hcv",
-            "pp.dxv",
-            "pn.gxa", "pn.gxe",
-            "pl.gxf", "pl.gxe", "pl.gxa", "pl.nvw", "pl.gxb", "pl.gxc",
-            "pl.fhc",
-            "Monster.guo", "Monster.gup", "Monster.gvl", "Monster.gxn", "Monster.gxo", "Monster.gxp",
-            "Monster.gxq", "Monster.gxr", "Monster.gxs", "Monster.gxt", "Monster.gvu", "Monster.gwm",
-            "Monster.gxu", "Monster.gxv", "Monster.gxw", "Monster.gxx",
-            "PriestHeal.nrx", "PriestHeal.nry",
-            "HeroActiveSkill.nsj", "HeroActiveSkill.ntc",
-            "bhh.ita", "bhh.icl", "bhh.epf", "bhh.ogz", "bhh.ogy", "bhh.ooc",
-            "bhh.bqn", "bhh.ogt", "bhh.ogx", "bhh.ogw",
+            // 游戏 1.3.2，按 tools/safe-hooks.py --dump build/dump-1.3.2/dump.cs --csharp --types pp pn pl Monster PriestHeal HeroActiveSkill bka 生成
+            "pp.jcv", "pp.hbt", "pp.hik", "pp.hio", "pp.dyt", "pp.fko",
+            "pp.ble", "pp.hym", "pp.hiq", "pp.him", "pp.hig", "pp.hip",
+            "pp.fvy", "pp.hii", "pp.hit", "pp.isj", "pp.hij", "pp.hby",
+            "pp.ner", "pp.isd", "pp.hil", "pp.cjk", "pp.czc", "pp.dzw",
+            "pp.bqx", "pp.joa", "pp.gsl", "pp.ncv", "pp.onu", "pp.hin",
+            "pp.mpf", "pp.hbx", "pp.hih", "pp.gfs", "pp.hir",
+            "pn.hbt", "pn.hbx",
+            "pl.hbt", "pl.dxu", "pl.hbx", "pl.hby", "pl.hbv", "pl.hbz",
+            "pl.hca", "pl.hbu", "pl.fmg",
+            "Monster.gyk", "Monster.gyl", "Monster.gzg", "Monster.gzh", "Monster.hci", "Monster.hcj",
+            "Monster.hck", "Monster.hcl", "Monster.hcm", "Monster.hcn", "Monster.hco", "Monster.hae",
+            "Monster.hcp", "Monster.hcq", "Monster.hcr", "Monster.hcs", "Monster.hct", "Monster.hcu",
+            "Monster.hal", "Monster.hcv", "Monster.hcw", "Monster.hbd", "Monster.hcx", "Monster.hcy",
+            "Monster.hcz", "Monster.hda",
+            "PriestHeal.pin", "PriestHeal.pio",
+            "HeroActiveSkill.piz", "HeroActiveSkill.pjs", "HeroActiveSkill.pjt",
+            "bka.dir", "bka.njk", "bka.oje", "bka.pyq", "bka.pyn", "bka.pyr",
+            "bka.ddr", "bka.kff", "bka.vf", "bka.pyu", "bka.pys", "bka.oeq",
+            "bka.pyt",
         };
 
         private static readonly Dictionary<string, int> Counts = new Dictionary<string, int>();
