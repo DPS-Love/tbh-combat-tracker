@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "latest": {
-    "version": "0.4.2",
-    "gameVersion": "1.3.2",
-    "url": "https://github.com/DPS-Love/tbh-combat-tracker/releases/tag/v0.4.2",
-    "download": "https://github.com/DPS-Love/tbh-combat-tracker/releases/download/v0.4.2/TbhCombatTracker-v0.4.2.zip",
-    "sha256": "015e41021834c1eda2fc1f4ef106cf36a45f33662d95944ec010106195c97877",
+    "version": "0.4.3",
+    "gameVersion": "1.4.0",
+    "url": "https://github.com/DPS-Love/tbh-combat-tracker/releases/tag/v0.4.3",
+    "download": "https://github.com/DPS-Love/tbh-combat-tracker/releases/download/v0.4.3/TbhCombatTracker-v0.4.3.zip",
+    "sha256": "25982d1cf4fb178f9b5b0cf0bd504fc748487835c0e377cde3eba90a2675acfb",
     "critical": false,
     "notes": {
-      "zh": "适配游戏 1.3.2，恢复战斗统计和按关卡分段",
-      "en": "Restores combat tracking and stage splitting on game 1.3.2"
+      "zh": "适配游戏 1.4.0，恢复输出、承伤、治疗统计和技能明细",
+      "en": "Restores damage, healing and skill breakdowns on game 1.4.0"
     }
   },
   "broken": [
