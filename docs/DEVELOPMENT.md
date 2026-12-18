@@ -2,7 +2,7 @@
 
 面向想改代码、或在游戏更新后重新对齐符号的人。玩家看仓库根目录的 README 即可。
 
-当前构建使用游戏 **1.3.2**、BepInEx **6.0.0-be.785** 和 .NET SDK 8。
+当前构建使用游戏 **1.4.0**、BepInEx **6.0.0-be.785** 和 .NET SDK 8。
 
 ---
 
@@ -59,19 +59,21 @@ dotnet build src/TbhCombatTracker/TbhCombatTracker.csproj -c Release
 ## 工作原理
 
 ```
-Monster.<TakeDamage>(DamageInfo, bool)      ← Prefix/Finalizer: 记下暴击 / 伤害类型 / 元素属性
-  └─ UnitHealth.<ChangeHp>(float, Unit)     ← Postfix: 负数 = 最终伤害，第二参 = 攻击者
+命中结算
+  ├─ DamageInfo.<DirectAttacker>()                读取已结算的命中信息
+  ├─ MonsterHealth / HeroHealth.<ChangeHp>()      核对目标、来源和数值，成功返回后记账
+  └─ Unit.<HitCompleted>()                        清掉受击反馈重复读取的命中信息
 ```
 
-伤害结算分两步：`TakeDamage` 拿到带分类信息的 `DamageInfo`，算完暴击和抗性减免后把**最终增量**
-交给 `ChangeHp`——负数是伤害，正数是治疗，共用一个入口。两边各缺一半信息，所以用
-Prefix/Finalizer 夹住外层，在内层把信息拼起来。攻击者归因靠 `ChangeHp` 的 `Unit source` 参数。
+游戏 1.4.0 的怪物和英雄都覆写了 `ChangeHp(float, Unit)`。分别挂这两个实现，避免漏掉怪物自行扣血或重复记录英雄调用基类的变化。
 
-挂哪个类由覆写关系决定：怪物的血量类没覆写 `ChangeHp`，走基类；英雄的覆写了，要单独挂。
+直接攻击者的读取可能重复。每个线程只保留最近一次已命中且伤害为正的 `DamageInfo`。
+扣血时在 Prefix 取走它，核对 `Target` 所属血量控制器、直接攻击者指针和 `ReceivedDamage`。
+匹配后通过 Harmony 的 `__state` 交给本次 Postfix，内层调用不会覆盖它。匹配失败仍按血量变化计数。
+技能键和伤害类型取自本次命中的 `SkillCache`，暴击和元素取自 `DamageInfo`。间接伤害的来源可由 `Attacker` 补充。
 
-治疗走同一个入口，但 `source` 恒为 null，所以从技能侧夹上下文（牧师技能的执行方法），
-再用恢复总入口的两个 bool 标志区分自然回复 / 战斗回复 / 技能治疗。
-技能级归因挂在 `ActiveSkill.AttackDamage()`（惰性工厂，命中时才求值，弹道和 AOE 也能归对）。
+正数走英雄治疗统计，不消耗待匹配的伤害。击杀和牧师技能的执行入口提供来源和施法者，
+恢复入口的两个布尔参数区分战斗回复和技能治疗。自然回复也可能直接进入血量控制器。
 
 这些方法在游戏里都是三字母混淆名，每次更新都会变。当前值和识别方法见 [symbols.md](symbols.md)。
 
@@ -99,13 +101,13 @@ hook / StageWatcher ──► DamageTracker ──┬─► CombatParser（本�
 
 | 文件 | 职责 |
 |---|---|
-| `GameSymbols.cs` | **所有混淆名**：类型别名、Harmony 方法名、字段访问器。游戏更新后只改这里 |
+| `GameSymbols.cs` | 生产采集使用的类型别名、Harmony 方法名和字段访问器 |
 | `Strings.cs` | **所有由我们提供的文案**（中 / 英），界面模块不写字面量 |
 | `Patches.cs` | hook 逻辑：挂哪些方法、Prefix/Postfix 各拿什么。不含混淆名 |
 | `DamageTracker.cs` | 实时统计入口：把 hook 拿到的数据变成事件，交给本局的解析器和日志；CSV 导出 |
 | `CombatModel.cs` / `CombatEvent.cs` / `EventLogFormat.cs` / `EventLogReader.cs` / `CombatParser.cs` | **解析器**（纯 C#）：统计模型、事件、日志格式、读日志、分段与聚合 |
 | `EventLogWriter.cs` | 后台线程写本局日志（gzip，每 2 秒同步刷新，退出时写结束标记） |
-| `Healing.cs` / `SkillTracker.cs` | 恢复来源分类、技能级归因的上下文 |
+| `Healing.cs` / `SkillTracker.cs` | 恢复来源分类、按技能键缓存本地化名称 |
 | `StageWatcher.cs` | 读关卡信号（关卡名、开始标志、波次）上报成事件；分段规则在解析器里 |
 | `Localize.cs` | 读游戏本地化表（英雄名、技能名、元素属性） |
 | `EncounterLoader.cs` / `EventPages.cs` | 从本局日志捞回已卸载的段（后台解析、小缓存）；逐条事件视图读某一段的原始事件（实时那段在 `DamageTracker` 的内存缓冲里） |
@@ -158,11 +160,13 @@ IL2CPP 把**方法体完全相同**的函数合并成同一段机器码，且是
 对共享地址挂 detour：挂两次 → 递归栈溢出、启动闪退；挂一次 → 无关方法的 `this` 类型对不上，NRE 刷屏。
 
 ```powershell
-python tools/safe-hooks.py --types pq pm po Monster Hero --show-unsafe
+python tools/safe-hooks.py --types py pw qa Unit DamageInfo PriestHeal PriestSanctuary --show-unsafe
 ```
 
 判据是"这段机器码在全二进制里是否只属于一个方法"，不是"代码是否简单"。
-`Patches.TryPatch` 按原生指针做了去重守卫。
+`Patches.TryPatch` 按原生指针去重。生产和诊断入口还会排除引用参数。
+当前 interop 将 `DamageInfo` 生成为包装类，原生的 `in DamageInfo` 指向结构体数据。
+直接挂这类方法有参数封送风险。用无参实例方法读取装箱后的命中信息，详见 [符号表第 17 节](symbols.md)。
 
 ### 新 UI 代码先查 API 有没有被裁剪
 
@@ -234,14 +238,15 @@ pwsh tools/dump-symbols.ps1
 
 然后按 [symbols.md](symbols.md) 第 11 节的方法论重新定位，可靠性从高到低：
 
-1. **没被混淆的名字**——`UnitHealthController` / `Hero.cache` / `ActiveSkill.skillCache` / `<HealthRegenAsync>d__20`
+1. **没被混淆的名字**——`UnitHealthController` / `Hero.cache` / `DamageInfo.SkillCache` / `<HealthRegenAsync>`
 2. **类内唯一的签名**——`python tools/extract-types.py build/dump/dump.cs <类> --methods`
 3. **RVA 关系**——同签名的一组里，子类 RVA 互异的是真实现，共用的是转发器
 4. **调用点**——`python tools/xref-scan.py --targets <类>.<方法>`；死代码没有调用点
 5. slot 号——❌ 别用，会变
 
-改 **`src/TbhCombatTracker/GameSymbols.cs`**——所有混淆名只在这一个文件：类型别名（`global using`）、
-Harmony 按名字找的方法（`[Hook]` 标注的常量）、字段访问器。改完构建，再跑 `sigcheck`：
+在 **`src/TbhCombatTracker/GameSymbols.cs`** 更新类型别名（`global using`）、Harmony 方法名（`[Hook]` 标注的常量）和字段访问器。
+若调用顺序或覆写关系变化，同步检查 `Patches.cs`。用 `safe-hooks.py --csharp` 重新生成 `Diagnostics.cs` 的白名单。
+改完构建，再跑 `sigcheck`。
 它直接读构建出的 DLL，核对其中引用的每一个游戏类型和成员、以及 `[Hook]` 标注的方法名是否仍在，
 不用维护清单。`safe-hooks.py` 应全部唯一。
 

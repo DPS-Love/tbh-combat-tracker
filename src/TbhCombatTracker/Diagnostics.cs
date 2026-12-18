@@ -45,26 +45,25 @@ namespace TbhCombatTracker
         /// </summary>
         private static readonly HashSet<string> SafeToPatch = new HashSet<string>
         {
-            // 游戏 1.3.2，按 tools/safe-hooks.py --dump build/dump-1.3.2/dump.cs --csharp --types pp pn pl Monster PriestHeal HeroActiveSkill bka 生成
-            "pp.jcv", "pp.hbt", "pp.hik", "pp.hio", "pp.dyt", "pp.fko",
-            "pp.ble", "pp.hym", "pp.hiq", "pp.him", "pp.hig", "pp.hip",
-            "pp.fvy", "pp.hii", "pp.hit", "pp.isj", "pp.hij", "pp.hby",
-            "pp.ner", "pp.isd", "pp.hil", "pp.cjk", "pp.czc", "pp.dzw",
-            "pp.bqx", "pp.joa", "pp.gsl", "pp.ncv", "pp.onu", "pp.hin",
-            "pp.mpf", "pp.hbx", "pp.hih", "pp.gfs", "pp.hir",
-            "pn.hbt", "pn.hbx",
-            "pl.hbt", "pl.dxu", "pl.hbx", "pl.hby", "pl.hbv", "pl.hbz",
-            "pl.hca", "pl.hbu", "pl.fmg",
-            "Monster.gyk", "Monster.gyl", "Monster.gzg", "Monster.gzh", "Monster.hci", "Monster.hcj",
-            "Monster.hck", "Monster.hcl", "Monster.hcm", "Monster.hcn", "Monster.hco", "Monster.hae",
-            "Monster.hcp", "Monster.hcq", "Monster.hcr", "Monster.hcs", "Monster.hct", "Monster.hcu",
-            "Monster.hal", "Monster.hcv", "Monster.hcw", "Monster.hbd", "Monster.hcx", "Monster.hcy",
-            "Monster.hcz", "Monster.hda",
-            "PriestHeal.pin", "PriestHeal.pio",
-            "HeroActiveSkill.piz", "HeroActiveSkill.pjs", "HeroActiveSkill.pjt",
-            "bka.dir", "bka.njk", "bka.oje", "bka.pyq", "bka.pyn", "bka.pyr",
-            "bka.ddr", "bka.kff", "bka.vf", "bka.pyu", "bka.pys", "bka.oeq",
-            "bka.pyt",
+            // 游戏 1.4.0，tools/safe-hooks.py --dump build/dump-1.4.0/dump.cs --types qa py pw Monster PriestHeal HeroActiveSkill chi --csharp
+            "qa.cws", "qa.lio", "qa.ina", "qa.inl", "qa.gns", "qa.ind",
+            "qa.inb", "qa.ine", "qa.inf", "qa.fep", "qa.ini", "qa.ejo",
+            "qa.hv", "qa.klc", "qa.iar", "qa.ink", "qa.igi", "qa.igj",
+            "qa.ivw", "qa.ige", "qa.nlo", "qa.by", "qa.fdl", "qa.inh",
+            "qa.ckv", "qa.isl", "qa.inc",
+            "py.ihp", "py.ige", "py.ihr", "py.igi", "py.iho", "py.cez",
+            "py.mqa", "py.ihq", "py.cya", "py.mmp", "py.inu", "py.igj",
+            "pw.igf", "pw.igk", "pw.igl", "pw.igi", "pw.jhb", "pw.igg",
+            "pw.fdq", "pw.ige", "pw.dmc", "pw.igj",
+            "Monster.icv", "Monster.idz", "Monster.igt", "Monster.ico", "Monster.icp", "Monster.icx",
+            "Monster.idl", "Monster.idm", "Monster.igu", "Monster.igv", "Monster.igw", "Monster.igx",
+            "Monster.igy", "Monster.igz", "Monster.iha", "Monster.iel", "Monster.ihb", "Monster.ihc",
+            "Monster.ihd", "Monster.ihe", "Monster.ihf", "Monster.ihg", "Monster.ihh", "Monster.ihi",
+            "Monster.ifm", "Monster.ihj", "Monster.ihk", "Monster.ihl", "Monster.ihm",
+            "PriestHeal.nti", "PriestHeal.baru", "PriestHeal.barv", "PriestHeal.ntj",
+            "HeroActiveSkill.nth", "HeroActiveSkill.bapn", "HeroActiveSkill.bapo",
+            "chi.bbmk", "chi.nay", "chi.bbmr", "chi.bbmq", "chi.bbmm", "chi.bbmo",
+            "chi.nzt", "chi.ikw", "chi.bbmp", "chi.bpc", "chi.ldt",
         };
 
         private static readonly Dictionary<string, int> Counts = new Dictionary<string, int>();
@@ -109,8 +108,9 @@ namespace TbhCombatTracker
                     if (m.Name.StartsWith("add_", StringComparison.Ordinal)) continue;
                     if (m.Name.StartsWith("remove_", StringComparison.Ordinal)) continue;
 
-                    // 白名单是第一道也是最关键的一道闸：只有机器码全局唯一的方法才能挂
-                    if (!SafeToPatch.Contains($"{type.Name}.{m.Name}"))
+                    // 共享地址或 in/ref 结构体均不交给当前版本的 HarmonySupport。
+                    if (!SafeToPatch.Contains($"{type.Name}.{m.Name}") ||
+                        Array.Exists(m.GetParameters(), p => p.ParameterType.IsByRef))
                     {
                         skippedUnsafe++;
                         continue;

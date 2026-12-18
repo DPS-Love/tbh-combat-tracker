@@ -4,111 +4,50 @@ using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 
-// 游戏类型别名和所有混淆名统一在 GameSymbols.cs（global using），游戏更新后只改那一个文件。
+// 游戏类型别名和所有混淆名统一在 GameSymbols.cs。
 // 这里只剩 hook 的逻辑：为什么挂这个方法、Prefix/Postfix 各拿什么。
 
 namespace TbhCombatTracker
 {
     internal static class Patches
     {
-        // 混淆的方法名在 GameSymbols.cs；这里只解释"为什么挂这里"。
-        //
-        // 伤害链路：Monster / Hero 的 TakeDamage 拿到带分类信息的 DamageInfo，算完暴击和减免后
-        // 把最终增量交给 UnitHealth 的 ChangeHp（负 = 伤害，正 = 治疗）。两边各缺一半信息，
-        // 所以 Prefix/Finalizer 夹住 TakeDamage，在 ChangeHp 的 Postfix 里拼起来。
-        // 攻击者归因靠 ChangeHp 的 Unit source 参数。这条链路是 1.01.05 用诊断模式实测出来的，
-        // 历次更新只换名字、结构没变。
-        //
-        // 只挂各类自己的 TakeDamage 覆写。同签名还有一个 Hero / Monster 共用同一段机器码的
-        // 转发器，挂了会劫持另一方，NRE 刷屏——哪些方法能挂：python tools/safe-hooks.py
-        //
-        // 恢复来源：所有回血都经过 HealFunnel，它的两个 bool 标志区分自然 / 战斗 / 技能回复；
-        // TakeDamage / OnKilled / 牧师技能的执行方法作为上游括号做进一步细分。
-        // 治疗那条路径 ChangeHp 的 source 恒为 null，所以施法者只能从技能侧夹上下文。
-        private const string HpDeltaMethod = GameSymbols.ChangeHp;
-        private const string TakeDamageMethod = GameSymbols.TakeDamage;
-        private const string PriestHealMethod = GameSymbols.SkillExecute;
-        private const string UnitTakeDamageMethod = GameSymbols.TakeDamage;
-        private const string UnitOnKilledMethod = GameSymbols.OnKilled;
-        private const string HealFunnelMethod = GameSymbols.HealFunnel;
-        private const string SkillDamageFactoryMethod = GameSymbols.SkillDamageFactory;
-        private const string SkillExecuteMethod = GameSymbols.SkillExecute;
+        // 1.4.0 在结算方法里先读直接攻击者，再调受击方的 ChangeHp。
+        // DamageInfo 以 in 参数传入结算方法，不能让 Harmony 将这个原生结构体指针按对象引用封送。
+        // 从无参实例方法取已装箱的命中信息，实际计数只在 ChangeHp 成功返回后进行。
+        [ThreadStatic] private static (GDamageInfo Hit, IntPtr Source) _pending;
 
         /// <summary>挂全部 hook。返回主 hook（伤害入口）是否成功——失败就意味着统计不可用。</summary>
         public static bool ApplyAll(Harmony harmony)
         {
-            // 主 hook：怪物承伤 = 我方输出。这条失败的话 mod 就没意义了。
-            // 注意挂的是基类 UnitHealth —— MonsterHealth 没有覆写 ChangeHp，怪物走的就是基类实现。
-            var ok = TryPatch(harmony, () => typeof(GUnitHealth), HpDeltaMethod,
-                postfix: nameof(UnitHealth_HpDelta_Post));
-
+            var ok = TryPatch(harmony, () => typeof(GMonsterHealth), GameSymbols.ChangeHp,
+                prefix: nameof(HpDelta_Pre), postfix: nameof(MonsterHealth_HpDelta_Post));
             if (!ok)
+                Mod.Log.Error("怪物扣血入口挂载失败，无法统计输出。请检查游戏版本和符号表。");
+
+            // 受击反馈有可能再次读取攻击者，必须能在本次结算结束时清掉未消费的读取。
+            if (!TryPatch(harmony, () => typeof(GUnit), GameSymbols.HitCompleted,
+                    postfix: nameof(HitCompleted_Post)) ||
+                !TryPatch(harmony, () => typeof(GDamageInfo), GameSymbols.DirectAttacker,
+                    postfix: nameof(DirectAttacker_Post)))
+                Mod.Log.Warning("命中明细挂载失败，仍统计血量变化，缺少暴击、类型、属性和技能拆分。");
+
+            if (Mod.Config.TrackIncoming.Value || Mod.Config.TrackHealing.Value)
             {
-                Mod.Log.Error(
-                    $"主 hook UnitHealth.{HpDeltaMethod} 挂载失败，伤害统计不会工作。" +
-                    "游戏可能已更新导致混淆名变化，请重跑 tools/dump-symbols.ps1 并对照 docs/symbols.md。");
+                if (!TryPatch(harmony, () => typeof(GHeroHealth), GameSymbols.ChangeHp,
+                        prefix: nameof(HpDelta_Pre), postfix: nameof(HeroHealth_HpDelta_Post)))
+                    Mod.Log.Warning("英雄血量入口挂载失败，无法统计承伤和治疗。");
             }
 
-            // 辅助 hook：拿暴击 / 伤害类型 / 伤害属性。失败只是丢失分类，数值仍然准确。
-            if (!TryPatch(harmony, () => typeof(GMonster), TakeDamageMethod,
-                    prefix: nameof(TakeDamage_Pre),
-                    finalizer: nameof(TakeDamage_Fin)))
-            {
-                Mod.Log.Warning(
-                    "伤害分类 hook 挂载失败：总伤害/DPS 仍然准确，但暴击率和元素/类型拆分会全部为空。");
-            }
-
-            // 英雄承伤的分类：Hero 的 TakeDamage 是独立覆写、机器码全局唯一，可以安全另挂一份。
-            if (!TryPatch(harmony, () => typeof(GHero), TakeDamageMethod,
-                    prefix: nameof(TakeDamage_Pre),
-                    finalizer: nameof(TakeDamage_Fin)))
-            {
-                Mod.Log.Warning("英雄承伤分类 hook 挂载失败：承伤面板将没有类型/元素拆分。");
-            }
-
-            // 可选 hook：英雄承伤。HeroHealth 覆写了 ChangeHp，所以必须单独挂它，
-            // 挂基类抓不到英雄——虚函数分发会走覆写。
-            if (Mod.Config.TrackIncoming.Value)
-            {
-                if (!TryPatch(harmony, () => typeof(GHeroHealth), HpDeltaMethod,
-                        postfix: nameof(HeroHealth_HpDelta_Post)))
-                {
-                    Mod.Log.Warning("承伤统计 hook 挂载失败，只统计输出。");
-                }
-            }
-
-            // 治疗归因：在三个上游入口夹上下文，好让血量入口知道这次恢复是哪来的。
-            // 任一失败只是该来源被并进"自然回复"，不影响总量。
             if (Mod.Config.TrackHealing.Value)
             {
-                TryPatch(harmony, () => typeof(GPriestHeal), PriestHealMethod,
+                TryPatch(harmony, () => typeof(GPriestHeal), GameSymbols.SkillExecute,
                     prefix: nameof(PriestHeal_Pre), finalizer: nameof(PriestHeal_Fin));
-
-                TryPatch(harmony, () => typeof(GUnit), UnitTakeDamageMethod,
-                    prefix: nameof(UnitTakeDamage_Pre), finalizer: nameof(UnitTakeDamage_Fin));
-
-                TryPatch(harmony, () => typeof(GUnit), UnitOnKilledMethod,
+                TryPatch(harmony, () => typeof(GUnit), GameSymbols.OnKilled,
                     prefix: nameof(UnitOnKilled_Pre), finalizer: nameof(UnitOnKilled_Fin));
-
-                TryPatch(harmony, () => typeof(GUnitHealth), HealFunnelMethod,
+                TryPatch(harmony, () => typeof(GUnitHealth), GameSymbols.HealFunnel,
                     prefix: nameof(HealFunnel_Pre), finalizer: nameof(HealFunnel_Fin));
-
-                // 圣域和治愈都是 (true,true) 标志，分不开；各挂各的执行入口才能区分。
-                TryPatch(harmony, () => typeof(GPriestSanctuary), SkillExecuteMethod,
+                TryPatch(harmony, () => typeof(GPriestSanctuary), GameSymbols.SkillExecute,
                     prefix: nameof(Sanctuary_Pre), finalizer: nameof(Sanctuary_Fin));
-            }
-
-            // 技能级归因：技能拆分（表格和环形图）的数据来源。失败只是技能维度缺失，总量不受影响。
-            if (Mod.Config.TrackSkills.Value)
-            {
-                if (!TryPatch(harmony, () => typeof(GActiveSkill), SkillDamageFactoryMethod,
-                        postfix: nameof(SkillDamage_Post)))
-                {
-                    Mod.Log.Warning("技能归因 hook 挂载失败：伤害仍会统计，但拆不出技能维度。");
-                }
-
-                TryPatch(harmony, () => typeof(GExplosiveBolt), SkillDamageFactoryMethod,
-                    postfix: nameof(SkillDamage_Post));
             }
 
             if (Mod.Config.DiagnosticMode.Value)
@@ -123,7 +62,7 @@ namespace TbhCombatTracker
         /// <summary>
         /// 已挂载的原生函数地址。IL2CPP 会把方法体相同的函数去重成同一段机器码，
         /// 对同一地址挂两次 detour 会无限递归栈溢出（详见 <see cref="Il2CppUtil.NativePointer"/>）。
-        /// 目前三个目标各自独立，但游戏更新后可能变成共用，所以这里守一道。
+        /// 游戏更新后独立实现也可能变成共享实现。
         /// </summary>
         private static readonly Dictionary<IntPtr, string> PatchedNative = new Dictionary<IntPtr, string>();
 
@@ -150,6 +89,12 @@ namespace TbhCombatTracker
                 if (original == null)
                 {
                     Mod.Log.Error($"找不到方法 {target.FullName}.{method}");
+                    return false;
+                }
+
+                if (Array.Exists(original.GetParameters(), p => p.ParameterType.IsByRef))
+                {
+                    Mod.Log.Error($"跳过带引用参数的方法 {target.FullName}.{method}，请重新核对 IL2CPP 签名。");
                     return false;
                 }
 
@@ -199,72 +144,91 @@ namespace TbhCombatTracker
         // 参数名必须和游戏里的形参名逐字一致（a / b / c），Harmony 是按名字注入的。
         // ------------------------------------------------------------------
 
-        /// <summary>
-        /// UnitHealth.ChangeHp(float delta, Unit source) —— 我方输出。
-        /// 只统计怪物身上的扣血；英雄和建筑各走各的覆写/分支。
-        /// </summary>
-        private static void UnitHealth_HpDelta_Post(GUnitHealth __instance, float a, GUnit b)
+        private static void DirectAttacker_Post(GDamageInfo __instance, GUnit __result)
+        {
+            try
+            {
+                _pending = default;
+                if (__instance.ReceiveResult == GDamageReceive.Landed && __instance.ReceivedDamage > 0f)
+                    _pending = (__instance, __result?.Pointer ?? IntPtr.Zero);
+            }
+            catch (Exception e) { LogOnceInternal("DirectAttacker_Post", e); }
+        }
+
+        private static void HitCompleted_Post()
+        {
+            try { _pending = default; }
+            catch (Exception e) { LogOnceInternal("HitCompleted_Post", e); }
+        }
+
+        // 命中和扣血之间可能先回血。扣血时取走快照，避免原方法中的嵌套命中覆盖本次明细。
+        private static void HpDelta_Pre(GUnitHealth __instance, float a, GUnit b, out GDamageInfo __state)
+        {
+            __state = default;
+            try
+            {
+                if (a >= 0f) return;
+                var (hit, source) = _pending;
+                _pending = default;
+                if (hit != null && hit.ReceivedDamage == -a && source == (b?.Pointer ?? IntPtr.Zero)
+                    && GameSymbols.TargetOf(hit)?.UnitHealthController?.Pointer == __instance.Pointer)
+                    __state = hit;
+            }
+            catch (Exception e) { LogOnceInternal("HpDelta_Pre", e); }
+        }
+
+        // 独立容错，分类/本地化读取失败也要记下这笔血量变化。
+        private static DamageContext DescribeHit(GDamageInfo hit, ref GUnit attacker)
+        {
+            var ctx = default(DamageContext);
+            if (hit == null) return ctx;
+            try
+            {
+                // 反伤、持续伤害等路径会给血量入口传空来源，命中本身仍可能保留攻击者。
+                attacker ??= hit.Attacker;
+                ctx.IsCritical = hit.IsCritical;
+                ctx.DamageAttribute = (int)hit.DamageAttribute;
+                ctx.OriginDamage = hit.OriginDamage;
+                ctx.Valid = true;
+                var info = GameSymbols.SkillInfoOf(hit);
+                ctx.DamageType = (int)(info?.DamageDeliveryType ?? 0);
+                if (Mod.Config.TrackSkills.Value)
+                    ctx.Skill = SkillTracker.For(info?.SkillNameKey,
+                        hit.DamageSource == GDamageSource.Direct && attacker?.TryCast<GMonster>() != null);
+            }
+            catch (Exception e) { LogOnceInternal("DescribeHit", e); }
+            return ctx;
+        }
+
+        private static void MonsterHealth_HpDelta_Post(GMonsterHealth __instance, float a, GUnit b,
+                                                        GDamageInfo __state)
+        {
+            try
+            {
+                if (__instance == null || a >= 0f) return;
+                var ctx = DescribeHit(__state, ref b);
+                var source = b != null ? Naming.RefOf(b) : default;
+                DamageTracker.RecordOutgoing(source, Naming.PlainRef(__instance, 'M'), -a, ctx);
+            }
+            catch (Exception e) { LogOnceInternal("MonsterHealth_HpDelta_Post", e); }
+        }
+
+        private static void HeroHealth_HpDelta_Post(GHeroHealth __instance, float a, GUnit b,
+                                                     GDamageInfo __state)
         {
             try
             {
                 if (__instance == null) return;
-
-                // 只要怪物承的伤。英雄血条若调了 base 的实现也会走到这里，必须挡掉，否则重复计数。
-                if (__instance.TryCast<GMonsterHealth>() == null) return;
-
-                if (a >= 0f) return; // 正数是治疗
-                var amount = -a;
-
-                // 目标怪物也记进事件：现在的统计用不上，但以后要做"对 Boss 的伤害"之类的维度，
-                // 旧日志里就已经有这份数据了
-                var target = Naming.PlainRef(__instance, 'M');
-
-                // 攻击者可能为 null（陷阱、环境伤害、召唤物主人已死等）。
-                // 不能直接丢弃，否则总伤害对不上——记成 id 0，面板上显示"未知来源"。
-                if (b == null)
+                if (a < 0f && Mod.Config.TrackIncoming.Value)
                 {
-                    DamageTracker.RecordOutgoing(default, target, amount, SkillTracker.For(0));
-                    return;
-                }
-
-                DamageTracker.RecordOutgoing(Naming.RefOf(b), target, amount,
-                                             SkillTracker.For(b.GetInstanceID()));
-            }
-            catch (Exception e)
-            {
-                LogOnceInternal("UnitHealth_HpDelta_Post", e);
-            }
-        }
-
-        /// <summary>
-        /// HeroHealth.ChangeHp(float delta, Unit source) —— 英雄承伤（负）与回血（正）。
-        /// 两者共用同一个入口，只是符号相反。
-        /// </summary>
-        private static void HeroHealth_HpDelta_Post(GHeroHealth __instance, float a, GUnit b)
-        {
-            try
-            {
-                if (__instance == null || a == 0f) return;
-
-                if (a < 0f)
-                {
-                    // 承伤按挨打的那个英雄归因，同样按英雄 id 归档，和治疗/输出保持同一套键。
-                    // 也带上技能维度（明细里能看出"被什么技能打的"）和攻击者（进日志备用）。
+                    var ctx = DescribeHit(__state, ref b);
                     var attacker = b != null ? Naming.PlainRef(b, b.TryCast<GMonster>() != null ? 'M' : 'O') : default;
-                    DamageTracker.RecordIncoming(HeroRef(__instance), attacker, -a, SkillTracker.For(0));
-                    return;
+                    DamageTracker.RecordIncoming(HeroRef(__instance), attacker, -a, ctx);
                 }
-
-                if (!Mod.Config.TrackHealing.Value) return;
-
-                // 这里拿到的是**实际生效**的恢复量（gxq 传下来的值可能因满血被削），
-                // 分类则来自上游括号。
-                RecordHeal(__instance, a);
+                else if (a > 0f && Mod.Config.TrackHealing.Value)
+                    RecordHeal(__instance, a);
             }
-            catch (Exception e)
-            {
-                LogOnceInternal("HeroHealth_HpDelta_Post", e);
-            }
+            catch (Exception e) { LogOnceInternal("HeroHealth_HpDelta_Post", e); }
         }
 
         /// <summary>
@@ -303,10 +267,9 @@ namespace TbhCombatTracker
 
             if (Mod.Config.HealingDebug.Value)
             {
-                // 排查用：绕过 gxq 直接改血的恢复路径会被归成"自然回复"，
-                // 记一条好知道有没有漏。
-                if (!Healing.InFunnel)
-                    LogOnceInternal("回血未经过 gxq 漏斗",
+                // 自然回复可以直接改血，只有已识别出其他来源时才提示。
+                if (!Healing.InFunnel && kind != HealKind.Regen)
+                    LogOnceInternal("回血未经过治疗入口",
                         new Exception($"amount={amount:0.##} kind={Healing.KindName((int)kind)}"));
 
                 // 括号和标志位不一致时记一条——分类依据出问题时能第一时间发现
@@ -361,7 +324,7 @@ namespace TbhCombatTracker
         }
 
         /// <summary>
-        /// PriestHeal.njp() —— 牧师「治愈」。
+        /// 牧师「治愈」。
         ///
         /// 施法者取 <see cref="GameSymbols.OwnerOf"/>（技能的拥有者），**不能**取 <see cref="GameSymbols.HealTargetOf"/>。
         /// 后者是这次治疗的**目标**，取了它就会把治疗量记到被治疗的友军头上——
@@ -398,7 +361,7 @@ namespace TbhCombatTracker
                     // 顺带把目标打出来：施法者和目标应当是**两个不同的名字**，
                     // 一样就说明又取错字段了。
                     var target = SafeName(GameSymbols.HealTargetOf(__instance));
-                    Mod.Log.Msg($"[heal] PriestHeal.njp() 施法者={SafeName(hero)} 目标={target}");
+                    Mod.Log.Msg($"[heal] PriestHeal.{GameSymbols.SkillExecute}() 施法者={SafeName(hero)} 目标={target}");
                 }
             }
             catch (Exception e)
@@ -416,17 +379,7 @@ namespace TbhCombatTracker
             return __exception;
         }
 
-        /// <summary>
-        /// ActiveSkill.AttackDamage() 的 Postfix —— 技能刚生成 DamageInfo，
-        /// 记下是哪个技能，等伤害落地时归因。
-        /// </summary>
-        private static void SkillDamage_Post(GActiveSkill __instance)
-        {
-            try { SkillTracker.Remember(__instance); }
-            catch (Exception e) { LogOnceInternal("SkillDamage_Post", e); }
-        }
-
-        /// <summary>PriestSanctuary.mti() —— 「圣域」，和「治愈」区分开。</summary>
+        /// <summary>牧师「圣域」。</summary>
         private static void Sanctuary_Pre(GPriestSanctuary __instance,
                                           out (HealKind, SourceIdentity, bool) __state)
         {
@@ -445,7 +398,7 @@ namespace TbhCombatTracker
                 }
 
                 if (Mod.Config.HealingDebug.Value)
-                    Mod.Log.Msg($"[heal] PriestSanctuary.njp() 施法者={SafeName(hero)}");
+                    Mod.Log.Msg($"[heal] PriestSanctuary.{GameSymbols.SkillExecute}() 施法者={SafeName(hero)}");
             }
             catch (Exception e)
             {
@@ -461,23 +414,7 @@ namespace TbhCombatTracker
             return __exception;
         }
 
-        /// <summary>Unit.gun —— 伤害结算内触发的恢复 = 生命偷取 / 每次攻击回复。</summary>
-        private static void UnitTakeDamage_Pre(out (HealKind, SourceIdentity, bool) __state)
-        {
-            __state = default;
-            try { __state = Healing.Enter(HealKind.InCombat); }
-            catch (Exception e) { LogOnceInternal("UnitTakeDamage_Pre", e); }
-        }
-
-        private static Exception UnitTakeDamage_Fin((HealKind, SourceIdentity, bool) __state,
-                                                    Exception __exception)
-        {
-            try { Healing.Restore(__state); }
-            catch (Exception e) { LogOnceInternal("UnitTakeDamage_Fin", e); }
-            return __exception;
-        }
-
-        /// <summary>Unit.gvg(Unit) —— 击杀时触发的恢复 = 处决回复。</summary>
+        /// <summary>击杀时触发的恢复 = 处决回复。</summary>
         private static void UnitOnKilled_Pre(out (HealKind, SourceIdentity, bool) __state)
         {
             __state = default;
@@ -494,7 +431,7 @@ namespace TbhCombatTracker
         }
 
         /// <summary>
-        /// pp.hbs —— 所有恢复的总入口，只用来标记"确实走了漏斗"。
+        /// 记录治疗入口的两个标志位，区分自然、战斗和技能回复。
         ///
         /// 【这里出过大事】1.2.2 更新后 <c>pl.bdvr</c> 改名，下面那行调试日志抛
         /// <c>MissingMethodException</c>。它当时没有 try/catch，异常漏进了 Harmony 的
@@ -513,7 +450,7 @@ namespace TbhCombatTracker
                 __state = Healing.EnterFunnel(b, c);
 
                 if (Mod.Config.HealingDebug.Value)
-                    Mod.Log.Msg($"[heal] hbs({a:0.##}, {b}, {c}) 目标={SafeTargetName(__instance)} " +
+                    Mod.Log.Msg($"[heal] {GameSymbols.HealFunnel}({a:0.##}, {b}, {c}) 目标={SafeTargetName(__instance)} " +
                                 $"来源={Healing.KindName((int)Healing.Resolve())}");
             }
             catch (Exception e)
@@ -526,32 +463,6 @@ namespace TbhCombatTracker
         {
             try { Healing.RestoreFunnel(__state); }
             catch (Exception e) { LogOnceInternal("HealFunnel_Fin", e); }
-            return __exception; // 原样抛回去，不吞游戏的异常
-        }
-
-        /// <summary>Monster.grd(DamageInfo info, bool _) = TakeDamage —— 在结算前后夹住分类上下文。</summary>
-        private static void TakeDamage_Pre(GDamageInfo a, bool b, out DamageContext __state)
-        {
-            __state = default;
-            try
-            {
-                __state = DamageTracker.PushContext(
-                    crit: a.IsCritical,
-                    damageType: (int)a.DamageType,
-                    damageAttribute: (int)a.DamageAttribute,
-                    originDamage: a.OriginDamage);
-            }
-            catch (Exception e)
-            {
-                LogOnceInternal("TakeDamage_Pre", e);
-            }
-        }
-
-        /// <summary>Finalizer 即使原方法抛异常也会执行，保证上下文不会泄漏到下一次伤害。</summary>
-        private static Exception TakeDamage_Fin(DamageContext __state, Exception __exception)
-        {
-            try { DamageTracker.RestoreContext(__state); }
-            catch (Exception e) { LogOnceInternal("TakeDamage_Fin", e); }
             return __exception; // 原样抛回去，不吞游戏的异常
         }
 

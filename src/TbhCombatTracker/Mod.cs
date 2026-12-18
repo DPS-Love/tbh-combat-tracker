@@ -91,8 +91,7 @@ namespace TbhCombatTracker
                 "统计英雄获得的治疗。牧师主动治疗按施法者归因；自然回血没有来源，"
                 + "会归到\"自动回复\"一档"),
             TrackSkills = c.Bind("Tracking", "TrackSkills", true,
-                "按技能拆分伤害（普通攻击 / 陨石 / 圣剑…）。游戏的技能类名没被混淆，"
-                + "所以拆出来是真名而不是编号"),
+                "按每次命中携带的技能信息拆分伤害（普通攻击 / 陨石 / 圣剑…）"),
             SegmentByStage = c.Bind("Tracking", "SegmentByStage", true,
                 "按关卡自动分段（读游戏的 StageManager 状态机）。"
                 + "关掉的话退回按 IdleResetSeconds 的空闲时间分段"),

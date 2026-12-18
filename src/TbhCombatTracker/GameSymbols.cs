@@ -1,5 +1,5 @@
 // ============================================================================
-//  游戏符号表 —— 游戏更新后【只改这一个文件】
+//  游戏符号表 —— 类型、挂载入口和字段访问器
 //
 //  游戏用 GUPS.Obfuscator，方法名 / 字段名 / 内部类名每次更新都可能变。
 //  所有混淆名只允许出现在这里：
@@ -25,7 +25,8 @@ global using GPriestHeal = TaskbarHero.Combat.PriestHeal;
 global using GPriestSanctuary = TaskbarHero.Combat.PriestSanctuary;
 global using GActiveSkill = TaskbarHero.Combat.ActiveSkill;
 global using GHeroActiveSkill = TaskbarHero.Combat.HeroActiveSkill;
-global using GExplosiveBolt = TaskbarHero.Combat.Projectile.HunterExplosiveBolt;
+global using GDamageReceive = TaskbarHero.EDamageReceive;
+global using GDamageSource = TaskbarHero.EDamageSource;
 global using GStageManager = TaskbarHero.StageManager;
 global using GStageState = TaskbarHero.EStageState;
 global using GStageRunState = TaskbarHero.EStageRunState;
@@ -34,11 +35,11 @@ global using GHeroInfoData = TaskbarHero.Data.HeroInfoData;
 global using GSkillInfoData = TaskbarHero.Data.SkillInfoData;
 
 // 混淆的（全局命名空间，两三个小写字母）——每次更新都要重新定位
-global using GUnitHealth = global::pp;      // UnitHealth     ← 编译器生成的 <HealthRegenAsync>d__20 状态机的宿主类；Unit.UnitHealthController 的类型
-global using GHeroHealth = global::pl;      // HeroHealth     ← : GUnitHealth，唯一的 private Hero 字段，且覆写了 ChangeHp
-global using GMonsterHealth = global::pn;   // MonsterHealth  ← : GUnitHealth，唯一的 private Monster 字段，不覆写 ChangeHp
-global using GLoc = global::oa;             // 本地化包装     ← 五个 [Extension] static string 方法的静态类
-global using GHealField = global::bka;      // 治疗场         ← PriestSanctuary 偏移 0x80 的字段类型
+global using GUnitHealth = global::qa;      // Unit.UnitHealthController 的类型，包含 HealthRegenAsync 状态机
+global using GHeroHealth = global::pw;      // 持有 Hero 的血量控制器
+global using GMonsterHealth = global::py;   // 持有 Monster 的血量控制器
+global using GLoc = global::om;             // 本地化包装类
+global using GHealField = global::chi;      // PriestSanctuary 偏移 0x80 的治疗场
 
 using System;
 
@@ -61,57 +62,58 @@ namespace TbhCombatTracker
         // ------------------------------------------------------------ Harmony 按名字找的方法
 
         /// <summary>UnitHealth.ChangeHp(float delta, Unit source)：负 = 伤害，正 = 治疗。
-        /// 判据：(float, Unit) 这个签名在 UnitHealth 上唯一。HeroHealth 覆写了它，要单独挂。</summary>
-        [Hook(typeof(GUnitHealth), typeof(GHeroHealth))]
-        public const string ChangeHp = "hby";
+        /// 1.4.0 怪物和英雄各有覆写，怪物的实现自行扣血。</summary>
+        [Hook(typeof(GMonsterHealth), typeof(GHeroHealth))]
+        public const string ChangeHp = "igj";
 
-        /// <summary>TakeDamage(DamageInfo, bool)。判据：Hero / Monster 各自覆写且 RVA 互异。
-        /// 同签名还有一个 Hero / Monster 共用同一段机器码的——那是 IDamageable 的转发器，绝不能挂。</summary>
-        [Hook(typeof(GMonster), typeof(GHero), typeof(GUnit))]
-        public const string TakeDamage = "hal";
+        /// <summary>命中结算在扣血前读取直接攻击者，并把返回值作为 ChangeHp 的第二个参数。</summary>
+        [Hook(typeof(GDamageInfo))]
+        public const string DirectAttacker = "oct";
+
+        /// <summary>目标在扣血及受击效果结束后递增命中计数。</summary>
+        [Hook(typeof(GUnit))]
+        public const string HitCompleted = "imc";
 
         /// <summary>Unit 的击杀方法 bool (Unit)。判据：唯一既收 Unit 参数、又调用恢复总入口的方法。</summary>
         [Hook(typeof(GUnit))]
-        public const string OnKilled = "hbd";
+        public const string OnKilled = "ifm";
 
-        /// <summary>所有生命恢复的总入口 (float, bool, bool)。判据：同签名的几个候选里唯一有调用点的，
-        /// 且其中 2 处来自 TakeDamage、1 处来自 OnKilled——历次更新这个分布都没变。</summary>
+        /// <summary>战斗回复、处决回复和牧师治疗共用的入口 (float, bool, bool)。</summary>
         [Hook(typeof(GUnitHealth))]
-        public const string HealFunnel = "hiq";
+        public const string HealFunnel = "ink";
 
         /// <summary>技能执行入口 override void ()。判据：PriestHeal / PriestSanctuary 各自覆写、RVA 互异。</summary>
         [Hook(typeof(GPriestHeal), typeof(GPriestSanctuary))]
-        public const string SkillExecute = "pin";
-
-        /// <summary>每个技能生成自己 DamageInfo 的惰性工厂。名字没被混淆。</summary>
-        [Hook(typeof(GActiveSkill), typeof(GExplosiveBolt))]
-        public const string SkillDamageFactory = "AttackDamage";
+        public const string SkillExecute = "nti";
 
         // ------------------------------------------------------------ 字段 / 属性访问器
-        // 全部允许传 null，返回 null。混淆的成员名只出现在这几行的右边。
+        // 混淆的成员名集中在这里。
 
         /// <summary>HeroHealth 服务的那个 Hero。判据：HeroHealth 上唯一的 Hero 字段（偏移 0x60）。</summary>
-        public static GHero HeroOf(GHeroHealth health) => health?.bfxt;
+        public static GHero HeroOf(GHeroHealth health) => health?.bsrf;
 
         /// <summary>技能的施法者。判据：ActiveSkill 偏移 0x38 的 Unit 字段（HeroActiveSkill 0x78 还有一份 Hero，同一个人）。
         /// ⚠ 1.2.8 里旧名 bizb 还在，但成了 0x2C 的 int——按名字查存在与否会误判，必须核对类型和偏移。</summary>
-        public static GUnit OwnerOf(GActiveSkill skill) => skill?.bltc;
+        public static GUnit OwnerOf(GActiveSkill skill) => skill?.ceye;
 
         /// <summary>「治愈」这次的目标。判据：PriestHeal 偏移 0x80 的 Hero 字段——施法者在基类里已有两份，
         /// 子类这份只能是目标；PriestSanctuary 同一偏移放的是治疗场对象。**不是施法者，别拿去归因。**</summary>
-        public static GHero HealTargetOf(GPriestHeal skill) => skill?.bllf;
+        public static GHero HealTargetOf(GPriestHeal skill) => skill?.cepx;
 
         /// <summary>英雄的静态数据（职业、名字键）。判据：Hero.cache（未混淆）的类型上唯一的 HeroInfoData 字段（0x30）。</summary>
-        public static GHeroInfoData HeroInfoOf(GHero hero) => hero?.cache?.bjcy;
+        public static GHeroInfoData HeroInfoOf(GHero hero) => hero?.cache?.bxgr;
 
-        /// <summary>技能的静态数据（名字键）。判据：ActiveSkill.skillCache（未混淆）的类型上唯一的 SkillInfoData 字段（0x10）。</summary>
-        public static GSkillInfoData SkillInfoOf(GActiveSkill skill) => skill?.skillCache?.bjfa;
+        /// <summary>命中携带的技能缓存，偏移 0x10 的字段是 SkillInfoData。</summary>
+        public static GSkillInfoData SkillInfoOf(GDamageInfo hit) => hit.SkillCache?.bxiu;
+
+        /// <summary>与结算时相同，先从受击对象接口取到对应单位。</summary>
+        public static GUnit TargetOf(GDamageInfo hit) => hit.Target?.cqwn;
 
         /// <summary>查本地化表，返回玩家当前语言。判据：GLoc 五个方法在 dump 里的顺序
         /// 对应 1.01.05 的 gft/gfu/gfv/gfw/gfx，第三个是走本地化表的那个。</summary>
-        public static string Localized(string key) => GLoc.gnh(key);
+        public static string Localized(string key) => GLoc.hqv(key);
 
         /// <summary>英文源文本，只作兜底。判据：五个方法里的第一个。</summary>
-        public static string SourceText(string key) => GLoc.gnf(key);
+        public static string SourceText(string key) => GLoc.hqt(key);
     }
 }

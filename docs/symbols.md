@@ -1,14 +1,15 @@
 # Task Bar Hero — 逆向符号表
 
 > 来源：Il2CppDumper v6.7.46 对 `GameAssembly.dll` + `global-metadata.dat` 的 dump
-> 游戏版本 **1.3.2**（`Version.txt`）／Unity **6000.0.72f1** ／ IL2CPP ／ metadata v31
+> 游戏版本 **1.4.0**（`Version.txt`）／Unity **6000.0.72f1** ／ IL2CPP ／ metadata v31
 >
 > 1.01.05 → 1.2.0 混淆名**全部变了**，重定位过程见第 11 节；
 > 1.2.0 → 1.2.2 只有**字段名整体平移**，见第 12 节；
 > 1.2.2 → 1.2.4 类型名和方法名又都动了，见第 13 节；
 > 1.2.4 → 1.2.6 又全动了一遍，见第 14 节；
 > 1.2.6 → 1.2.8 方法名一个没动，只有字段名平移，见第 15 节。
-> 1.2.8 → 1.3.2 的方法、字段和关卡状态变化见第 16 节。正文保留 1.2.2 的示例。
+> 1.2.8 → 1.3.2 的方法、字段和关卡状态变化见第 16 节。
+> **1.3.2 → 1.4.0 的伤害结算和技能归因变化见第 17 节。** 正文保留 1.2.2 的示例。
 
 ## 0. 混淆规律（重要）
 
@@ -651,3 +652,46 @@ MissingMethodException，被各自的 try/catch 接住——英雄识别、技�
 关卡开始信号取 `StageManager._stageRunState == EStageRunState.RUNNING`，准备和失败时均为假。v1 日志用 `S|start|0/1` 记录变化，`stageState` 负责关内波次。旧版读取出错时会保存 `SegmentByStage=false`，新版只在当前会话回退到空闲分段。
 
 实机验证中，关卡 3-2 第一段持续 285.5 秒，实时统计与日志回放均显示输出 67.83M、承伤 12.12K、治疗 1.85M。自动重打后单独生成了「关卡 3-2 #2」。游侠、牧师、猎人的职业与名称均已识别。
+
+## 17. 1.3.2 → 1.4.0
+
+在 Steam 构建 27463933 上，0.4.2 的 11 个入口只有 `ActiveSkill.AttackDamage` 能挂载。关卡信号沿用第 16 节。0.4.3 用以下 8 个入口，均已在本版 dump 中确认 RVA 全局唯一。
+
+| 用途 | 1.4.0 入口 | RVA |
+|---|---|---|
+| 读取命中的直接攻击者 | `DamageInfo.oct()` | `0xC1E2E0` |
+| 怪物血量变化 | `py.igj(float, Unit)` | `0x139C000` |
+| 英雄血量变化 | `pw.igj(float, Unit)` | `0x1212790` |
+| 受击效果结束 | `Unit.imc()` | `0x139A1F0` |
+| 击杀回复 | `Unit.ifm(Unit)` | `0x1396D80` |
+| 恢复标志 | `qa.ink(float, bool, bool)` | `0x139D870` |
+| 治愈 | `PriestHeal.nti()` | `0x11A58D0` |
+| 圣域 | `PriestSanctuary.nti()` | `0x11C1DA0` |
+
+### 一次命中的顺序
+
+1. `qw.iud(in DamageInfo, Unit)` 读取 `DamageInfo.oct()`。只保留 `ReceiveResult == Landed` 且 `ReceivedDamage > 0` 的快照。当前 BepInEx 的 interop 将这个结构体包装为类，避免对带 `in DamageInfo` 的方法直接打 Harmony 补丁。
+2. 结算可能先触发战斗回复，再对目标调用 `igj(-ReceivedDamage, 直接攻击者)`。怪物的实现自行扣血，英雄的实现有时调用基类。仅挂两个覆写。用 `Target.cqwn.UnitHealthController`、数值和来源指针校验命中，正数恢复单独统计。
+3. 受击反馈还能再次调用 `oct()`。在目标递增命中计数的 `Unit.imc()` 后清空暂存信息。英雄和怪物的 `icx` 在扣血之后执行，不能沿用原来的 `hal` 外层括号。
+
+### 字段变化
+
+| 用途 | 1.4.0 访问路径 |
+|---|---|
+| 血量控制器及其英雄 | `Unit.UnitHealthController` 为 `qa`，`pw.bsrf` 指向英雄（0x60） |
+| 技能施法者、治疗目标 | `ActiveSkill.ceye`（0x38）、`PriestHeal.cepx`（0x80） |
+| 圣域治疗场 | `PriestSanctuary.ceqa` 的类型为 `chi` |
+| 英雄数据 | `Hero.cache` → `zx.bxgr`（0x30） |
+| 技能数据 | `DamageInfo.SkillCache` → `bac.bxiu`（0x10） |
+| 当前语言、源文本 | `om.hqv`、`om.hqt` |
+
+`HunterExplosiveBolt` 已移除 `AttackDamage` 覆写，部分弹道和范围伤害也绕过基类工厂。技能按本次命中的 `SkillNameKey` 归因。
+原 `DamageInfo.DamageType` 已移除，按游戏的 `DamageInfo.obt()` 逻辑读取 `SkillInfoData.DamageDeliveryType`，缺少技能数据时为 0。暴击、元素和原始伤害分别读 `IsCritical`、`DamageAttribute` 和 `OriginDamage`。
+
+战斗回复走 `qa.ink` 的 `(true, false)` 分支，牧师技能走 `(true, true)`。击杀回复和牧师两个技能由各自执行入口进一步区分。直接进入英雄血量控制器的自然回复在日志中留空两个标志位。
+
+### 实机验证
+
+关卡 3-2 第一段持续 266.8 秒，游戏内段末日志和离线回放均显示输出 57.31M、承伤 7.51K、治疗 1.65M。
+910 次输出（含 108 次暴击）和 43 次承伤都有原始值、暴击、类型、元素和技能记录。猎人的 14 次爆炸弩箭均带投射物和范围两个标志，元素为火。
+2,174 次恢复覆盖自然回复、战斗回复和牧师治愈。自动重打后生成了独立的「关卡 3-2 #2」。

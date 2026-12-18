@@ -9,7 +9,7 @@ using BepInEx;
 
 namespace TbhCombatTracker
 {
-    /// <summary>一次伤害事件的分类信息，由 TakeDamage 的 hook 填充，供 ChangeHp 的 hook 消费。</summary>
+    /// <summary>与本次扣血匹配的命中明细。未匹配时保留伤害量，明细记为未知。</summary>
     internal struct DamageContext
     {
         public bool Valid;
@@ -17,6 +17,7 @@ namespace TbhCombatTracker
         public int DamageType;      // EDamageType
         public int DamageAttribute; // EDamageAttribute
         public float OriginDamage;
+        public SkillRef Skill;
     }
 
     /// <summary>事件里的一个单位：id + 定义它需要的全部信息（第一次出现时写进日志）。</summary>
@@ -53,8 +54,6 @@ namespace TbhCombatTracker
 
         /// <summary>会话时钟：从插件加载起算。用 Stopwatch 而不是 Time.realtimeSinceStartup——每个事件都要取时间，不必跨 IL2CPP 边界。</summary>
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
-
-        [ThreadStatic] private static DamageContext _pending;
 
         private static readonly Session LiveSession = new Session();
         private static readonly CombatParser Parser = new CombatParser(LiveSession, new CombatParser.Options());
@@ -205,58 +204,31 @@ namespace TbhCombatTracker
             lock (Gate) return LiveSession.Current.Bucket(view).Values.OrderByDescending(v => v.Total).ToList();
         }
 
-        // ------------------------------------------------------------------ TakeDamage 的 hook 用这两个方法夹住一次伤害结算
-
-        /// <summary>
-        /// 进入一次伤害结算，返回之前的上下文供 Finalizer 恢复。
-        ///
-        /// 必须是保存/恢复而不是简单的 push/clear：TakeDamage 可能调 base 的实现，
-        /// 两层都会进这里；内层若直接清空，回到外层再扣血时上下文就没了，
-        /// 暴击率和元素拆分会莫名其妙丢一部分。
-        /// </summary>
-        internal static DamageContext PushContext(bool crit, int damageType, int damageAttribute, float originDamage)
-        {
-            var prev = _pending;
-            _pending = new DamageContext
-            {
-                Valid = true,
-                IsCritical = crit,
-                DamageType = damageType,
-                DamageAttribute = damageAttribute,
-                OriginDamage = originDamage,
-            };
-            return prev;
-        }
-
-        internal static void RestoreContext(DamageContext prev) => _pending = prev;
-
         // ------------------------------------------------------------------ ChangeHp 的 hook 记录最终数值
 
         /// <summary>对怪物造成的伤害。攻击者 Id = 0 表示未知来源（陷阱、召唤物主人已死…）。</summary>
-        internal static void RecordOutgoing(in UnitRef attacker, in UnitRef target, float amount, SkillRef skill)
+        internal static void RecordOutgoing(in UnitRef attacker, in UnitRef target, float amount, in DamageContext ctx)
         {
             if (!Valid(amount)) return;
-            var ctx = _pending;
             lock (Gate)
             {
                 var t = EventLogFormat.CanonicalTime(Now);
                 EnsureUnit(t, attacker);
                 EnsureUnit(t, target);
-                Emit(Hit(EventKind.Damage, t, attacker.Id, target.Id, amount, ctx, EnsureAbility(t, skill)));
+                Emit(Hit(EventKind.Damage, t, attacker.Id, target.Id, amount, ctx, EnsureAbility(t, ctx.Skill)));
             }
         }
 
         /// <summary>英雄承受的伤害。</summary>
-        internal static void RecordIncoming(in UnitRef victim, in UnitRef attacker, float amount, SkillRef skill)
+        internal static void RecordIncoming(in UnitRef victim, in UnitRef attacker, float amount, in DamageContext ctx)
         {
             if (!Valid(amount)) return;
-            var ctx = _pending;
             lock (Gate)
             {
                 var t = EventLogFormat.CanonicalTime(Now);
                 EnsureUnit(t, victim);
                 EnsureUnit(t, attacker);
-                Emit(Hit(EventKind.Taken, t, victim.Id, attacker.Id, amount, ctx, EnsureAbility(t, skill)));
+                Emit(Hit(EventKind.Taken, t, victim.Id, attacker.Id, amount, ctx, EnsureAbility(t, ctx.Skill)));
             }
         }
 
