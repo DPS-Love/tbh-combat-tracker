@@ -2,7 +2,7 @@
 
 面向想改代码、或在游戏更新后重新对齐符号的人。玩家看仓库根目录的 README 即可。
 
-当前构建使用游戏 **1.4.0**、BepInEx **6.0.0-be.785** 和 .NET SDK 8。
+当前构建使用游戏 **1.4.2**、BepInEx **6.0.0-be.785** 和 .NET SDK 8。
 
 ---
 
@@ -65,7 +65,7 @@ dotnet build src/TbhCombatTracker/TbhCombatTracker.csproj -c Release
   └─ Unit.<HitCompleted>()                        清掉受击反馈重复读取的命中信息
 ```
 
-游戏 1.4.0 的怪物和英雄都覆写了 `ChangeHp(float, Unit)`。分别挂这两个实现，避免漏掉怪物自行扣血或重复记录英雄调用基类的变化。
+游戏 1.4.2 的怪物和英雄都覆写了 `ChangeHp(float, Unit)`，两个覆写都有分支会调用基类。只挂两个覆写，保证每次血量变化只统计一次。
 
 直接攻击者的读取可能重复。每个线程只保留最近一次已命中且伤害为正的 `DamageInfo`。
 扣血时在 Prefix 取走它，核对 `Target` 所属血量控制器、直接攻击者指针和 `ReceivedDamage`。
@@ -164,7 +164,7 @@ python tools/safe-hooks.py --types py pw qa Unit DamageInfo PriestHeal PriestSan
 ```
 
 判据是"这段机器码在全二进制里是否只属于一个方法"，不是"代码是否简单"。
-`Patches.TryPatch` 按原生指针去重。生产和诊断入口还会排除引用参数。
+`Patches.TryPatch` 在目标类中按实例方法名和完整参数类型查找，核对返回值后再按原生指针去重。生产和诊断入口还会排除引用参数。
 当前 interop 将 `DamageInfo` 生成为包装类，原生的 `in DamageInfo` 指向结构体数据。
 直接挂这类方法有参数封送风险。用无参实例方法读取装箱后的命中信息，详见 [符号表第 17 节](symbols.md)。
 
@@ -244,11 +244,18 @@ pwsh tools/dump-symbols.ps1
 4. **调用点**——`python tools/xref-scan.py --targets <类>.<方法>`；死代码没有调用点
 5. slot 号——❌ 别用，会变
 
-在 **`src/TbhCombatTracker/GameSymbols.cs`** 更新类型别名（`global using`）、Harmony 方法名（`[Hook]` 标注的常量）和字段访问器。
-若调用顺序或覆写关系变化，同步检查 `Patches.cs`。用 `safe-hooks.py --csharp` 重新生成 `Diagnostics.cs` 的白名单。
-改完构建，再跑 `sigcheck`。
-它直接读构建出的 DLL，核对其中引用的每一个游戏类型和成员、以及 `[Hook]` 标注的方法名是否仍在，
-不用维护清单。`safe-hooks.py` 应全部唯一。
+在 **`src/TbhCombatTracker/GameSymbols.cs`** 更新类型别名、Harmony 方法名和字段访问器。
+`[Hook]` 列出每个方法的声明类型，`[HookSignature]` 的第一项是返回类型，后续是按顺序排列的参数类型。
+`Patches.TryPatch` 接收 `nameof(GameSymbols.常量名)`，在各自的异常保护内读取签名。
+若调用顺序或覆写关系变化，同步检查 `Patches.cs`。
+
+改完构建，再跑 `sigcheck`。它对照 interop 检查 DLL 的成员引用及上述入口签名，遇到同名异签名时返回 2。
+旧插件没有 `[HookSignature]` 时仍打印实际签名，入口只核对名称。另需人工检查 Harmony 按名称注入的形参和原生调用点。
+用 `safe-hooks.py` 确认每个生产入口的 RVA 全局唯一，再以当前诊断目标重建 `Diagnostics.cs` 白名单。
+
+```powershell
+python tools/safe-hooks.py --dump build/dump-1.4.2/dump.cs --csharp --types qa py pw Monster PriestHeal HeroActiveSkill chj
+```
 
 > **名字还在 ≠ 含义没变。** 混淆名会被复用给别的成员（`bilm` 曾从 `Unit` 变成 `int`，`hbs` 曾从三参变两参）。
 > 核对类型和签名，不要只看名字。挂载日志带参数类型就是为此。

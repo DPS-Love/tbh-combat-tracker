@@ -19,34 +19,34 @@ namespace TbhCombatTracker
         /// <summary>挂全部 hook。返回主 hook（伤害入口）是否成功——失败就意味着统计不可用。</summary>
         public static bool ApplyAll(Harmony harmony)
         {
-            var ok = TryPatch(harmony, () => typeof(GMonsterHealth), GameSymbols.ChangeHp,
+            var ok = TryPatch(harmony, () => typeof(GMonsterHealth), nameof(GameSymbols.ChangeHp),
                 prefix: nameof(HpDelta_Pre), postfix: nameof(MonsterHealth_HpDelta_Post));
             if (!ok)
                 Mod.Log.Error("怪物扣血入口挂载失败，无法统计输出。请检查游戏版本和符号表。");
 
             // 受击反馈有可能再次读取攻击者，必须能在本次结算结束时清掉未消费的读取。
-            if (!TryPatch(harmony, () => typeof(GUnit), GameSymbols.HitCompleted,
+            if (!TryPatch(harmony, () => typeof(GUnit), nameof(GameSymbols.HitCompleted),
                     postfix: nameof(HitCompleted_Post)) ||
-                !TryPatch(harmony, () => typeof(GDamageInfo), GameSymbols.DirectAttacker,
+                !TryPatch(harmony, () => typeof(GDamageInfo), nameof(GameSymbols.DirectAttacker),
                     postfix: nameof(DirectAttacker_Post)))
                 Mod.Log.Warning("命中明细挂载失败，仍统计血量变化，缺少暴击、类型、属性和技能拆分。");
 
             if (Mod.Config.TrackIncoming.Value || Mod.Config.TrackHealing.Value)
             {
-                if (!TryPatch(harmony, () => typeof(GHeroHealth), GameSymbols.ChangeHp,
+                if (!TryPatch(harmony, () => typeof(GHeroHealth), nameof(GameSymbols.ChangeHp),
                         prefix: nameof(HpDelta_Pre), postfix: nameof(HeroHealth_HpDelta_Post)))
                     Mod.Log.Warning("英雄血量入口挂载失败，无法统计承伤和治疗。");
             }
 
             if (Mod.Config.TrackHealing.Value)
             {
-                TryPatch(harmony, () => typeof(GPriestHeal), GameSymbols.SkillExecute,
+                TryPatch(harmony, () => typeof(GPriestHeal), nameof(GameSymbols.SkillExecute),
                     prefix: nameof(PriestHeal_Pre), finalizer: nameof(PriestHeal_Fin));
-                TryPatch(harmony, () => typeof(GUnit), GameSymbols.OnKilled,
+                TryPatch(harmony, () => typeof(GUnit), nameof(GameSymbols.OnKilled),
                     prefix: nameof(UnitOnKilled_Pre), finalizer: nameof(UnitOnKilled_Fin));
-                TryPatch(harmony, () => typeof(GUnitHealth), GameSymbols.HealFunnel,
+                TryPatch(harmony, () => typeof(GUnitHealth), nameof(GameSymbols.HealFunnel),
                     prefix: nameof(HealFunnel_Pre), finalizer: nameof(HealFunnel_Fin));
-                TryPatch(harmony, () => typeof(GPriestSanctuary), GameSymbols.SkillExecute,
+                TryPatch(harmony, () => typeof(GPriestSanctuary), nameof(GameSymbols.SkillExecute),
                     prefix: nameof(Sanctuary_Pre), finalizer: nameof(Sanctuary_Fin));
             }
 
@@ -77,18 +77,27 @@ namespace TbhCombatTracker
         /// 把 <c>typeof</c> 放进 lambda，它就成了另一个方法，只在被调用时才 JIT；
         /// 失败发生在下面的 try 里，只影响这一个 hook。
         /// </summary>
-        private static bool TryPatch(Harmony harmony, Func<Type> targetType, string method,
+        private static bool TryPatch(Harmony harmony, Func<Type> targetType, string symbol,
                                      string prefix = null, string postfix = null, string finalizer = null)
         {
             var label = "?";
+            var method = symbol;
             try
             {
                 var target = targetType();
                 label = target.FullName;
-                var original = AccessTools.DeclaredMethod(target, method);
-                if (original == null)
+                // 1.4.2 将原来的取攻击者方法名复用为 void(EDamageAttribute)。
+                // 挂载前先按 sigcheck 使用的同一份签名核对，防止误挂同名方法。
+                var field = typeof(GameSymbols).GetField(symbol);
+                method = (string)field.GetRawConstantValue();
+                var signature = field.GetCustomAttribute<HookSignatureAttribute>();
+                const BindingFlags flags = BindingFlags.DeclaredOnly | BindingFlags.Instance |
+                                           BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.ExactBinding;
+                var original = target.GetMethod(method, flags, null, signature.Parameters, null);
+                if (original == null || original.ReturnType != signature.ReturnType)
                 {
-                    Mod.Log.Error($"找不到方法 {target.FullName}.{method}");
+                    var args = string.Join(", ", Array.ConvertAll(signature.Parameters, p => p.Name));
+                    Mod.Log.Error($"找不到匹配签名的方法 {signature.ReturnType.Name} {label}.{method}({args})");
                     return false;
                 }
 

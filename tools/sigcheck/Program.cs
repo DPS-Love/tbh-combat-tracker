@@ -14,7 +14,7 @@ namespace TbhSigCheck
     ///   1. 类型引用      每个指向 Assembly-CSharp 的 TypeRef（GameSymbols.cs 里的别名都在这）
     ///   2. 成员引用      每个指向 Assembly-CSharp 的 MethodRef / FieldRef（字段访问器的 get_xxx 等）
     ///   3. [Hook] 常量   GameSymbols 里标了 [Hook(typeof(...))] 的方法名，
-    ///                    检查它在那些类型上**各自**声明（Harmony 的 DeclaredMethod 不看基类）
+    ///                    检查各类型上声明的实例方法及其 [HookSignature] 返回值和参数类型
     ///
     /// 全部命中返回 0，有缺失返回 2。缺失就说明游戏更新改了混淆名，去改 GameSymbols.cs。
     /// </summary>
@@ -102,13 +102,13 @@ namespace TbhSigCheck
                 string shown;
                 if (mr is MethodReference m)
                 {
-                    var hit = t.Methods.FirstOrDefault(x => x.Name == m.Name && x.Parameters.Count == m.Parameters.Count);
+                    var hit = t.Methods.FirstOrDefault(x => x.HasThis == m.HasThis && x.FullName == m.FullName);
                     found = hit != null;
-                    shown = hit != null ? Signature(hit) : $"{m.Name}({m.Parameters.Count} 参)";
+                    shown = Signature(hit ?? m);
                 }
                 else
                 {
-                    found = t.Fields.Any(f => f.Name == mr.Name);
+                    found = t.Fields.Any(f => f.FullName == mr.FullName);
                     shown = mr.Name;
                 }
 
@@ -117,7 +117,7 @@ namespace TbhSigCheck
             }
 
             // 3) [Hook] 常量
-            Console.WriteLine("\n── [Hook] 标注的方法名 ──");
+            Console.WriteLine("\n── [Hook] 标注的方法和签名 ──");
             var symbols = mod.Types.FirstOrDefault(t => t.Name == "GameSymbols");
             if (symbols == null)
             {
@@ -126,6 +126,9 @@ namespace TbhSigCheck
             }
             else
             {
+                // 0.4.3 及更早的插件没有签名元数据，仍可检查方法名并打印实际签名。
+                var legacyHooks = mod.GetType("TbhCombatTracker.HookSignatureAttribute") == null;
+                if (legacyHooks) Console.WriteLine("   旧插件未声明入口签名，以下仅核对方法名。");
                 foreach (var f in symbols.Fields.Where(f => f.HasConstant))
                 {
                     var attr = f.CustomAttributes.FirstOrDefault(a => a.AttributeType.Name == "HookAttribute");
@@ -134,6 +137,13 @@ namespace TbhSigCheck
                     var name = (string)f.Constant;
                     var types = ((CustomAttributeArgument[])attr.ConstructorArguments[0].Value)
                         .Select(a => (TypeReference)a.Value);
+                    var signature = f.CustomAttributes.FirstOrDefault(a => a.AttributeType.Name == "HookSignatureAttribute");
+                    if (signature == null && !legacyHooks)
+                    {
+                        Console.WriteLine($"   !! {f.Name} 缺少 [HookSignature]，无法检查签名");
+                        missing++;
+                        continue;
+                    }
 
                     foreach (var tr in types)
                     {
@@ -143,16 +153,29 @@ namespace TbhSigCheck
                         var hits = t.Methods.Where(x => x.Name == name).ToList();
                         if (hits.Count == 0)
                         {
-                            // 只在基类上声明的话，AccessTools.DeclaredMethod 会拿不到
                             Console.WriteLine($"   !! {f.Name} = \"{name}\"  未在 {tr.FullName} 上声明");
                             missing++;
                             continue;
                         }
-                        foreach (var h in hits)
+                        if (legacyHooks)
                         {
-                            var kind = h.IsVirtual ? (h.IsNewSlot ? "virtual " : "override ") : "";
-                            Console.WriteLine($"   ok {f.Name} = \"{name}\"  {tr.FullName}: {kind}{Signature(h)}");
+                            Console.WriteLine($"   -- {f.Name}  {tr.FullName}: {string.Join(" / ", hits.Select(Signature))}");
+                            continue;
                         }
+                        var result = ((TypeReference)signature.ConstructorArguments[0].Value).FullName;
+                        var parameters = ((CustomAttributeArgument[])signature.ConstructorArguments[1].Value)
+                            .Select(a => ((TypeReference)a.Value).FullName);
+                        var h = hits.FirstOrDefault(x => !x.IsStatic && x.ReturnType.FullName == result &&
+                            x.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(parameters));
+                        if (h == null)
+                        {
+                            var actual = string.Join(" / ", hits.Select(x => (x.IsStatic ? "static " : "") + Signature(x)));
+                            Console.WriteLine($"   !! {f.Name} 需要 {result} {tr.FullName}.{name}({string.Join(", ", parameters)})，实际为 {actual}");
+                            missing++;
+                            continue;
+                        }
+                        var kind = h.IsVirtual ? (h.IsNewSlot ? "virtual " : "override ") : "";
+                        Console.WriteLine($"   ok {f.Name} = \"{name}\"  {tr.FullName}: {kind}{Signature(h)}");
                     }
                 }
             }
@@ -160,8 +183,8 @@ namespace TbhSigCheck
             Console.WriteLine();
             if (missing > 0)
             {
-                Console.WriteLine($"!! {missing} 项没找到——混淆名很可能随游戏更新变了。");
-                Console.WriteLine("   重跑 pwsh tools/dump-symbols.ps1，按 docs/symbols.md 的识别特征重新定位，只改 GameSymbols.cs。");
+                Console.WriteLine($"!! {missing} 项缺失或签名不匹配。");
+                Console.WriteLine("   重跑 pwsh tools/dump-symbols.ps1，按 docs/symbols.md 的识别特征重新定位。");
                 return 2;
             }
 
@@ -353,7 +376,7 @@ namespace TbhSigCheck
 
         // ------------------------------------------------------------------ 小工具
 
-        private static string Signature(MethodDefinition m)
+        private static string Signature(MethodReference m)
             => $"{Short(m.ReturnType.FullName)} {m.Name}(" +
                string.Join(", ", m.Parameters.Select(p => Short(p.ParameterType.FullName) + " " + p.Name)) + ")";
 

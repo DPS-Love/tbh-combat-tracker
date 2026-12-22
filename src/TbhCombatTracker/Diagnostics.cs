@@ -45,25 +45,23 @@ namespace TbhCombatTracker
         /// </summary>
         private static readonly HashSet<string> SafeToPatch = new HashSet<string>
         {
-            // 游戏 1.4.0，tools/safe-hooks.py --dump build/dump-1.4.0/dump.cs --types qa py pw Monster PriestHeal HeroActiveSkill chi --csharp
-            "qa.cws", "qa.lio", "qa.ina", "qa.inl", "qa.gns", "qa.ind",
-            "qa.inb", "qa.ine", "qa.inf", "qa.fep", "qa.ini", "qa.ejo",
-            "qa.hv", "qa.klc", "qa.iar", "qa.ink", "qa.igi", "qa.igj",
-            "qa.ivw", "qa.ige", "qa.nlo", "qa.by", "qa.fdl", "qa.inh",
-            "qa.ckv", "qa.isl", "qa.inc",
-            "py.ihp", "py.ige", "py.ihr", "py.igi", "py.iho", "py.cez",
-            "py.mqa", "py.ihq", "py.cya", "py.mmp", "py.inu", "py.igj",
-            "pw.igf", "pw.igk", "pw.igl", "pw.igi", "pw.jhb", "pw.igg",
-            "pw.fdq", "pw.ige", "pw.dmc", "pw.igj",
+            // 游戏 1.4.2，tools/safe-hooks.py --dump build/dump-1.4.2/dump.cs --types qa py pw Monster PriestHeal HeroActiveSkill chj --csharp
+            "qa.ige", "qa.ina", "qa.inb", "qa.inc", "qa.ind", "qa.ine",
+            "qa.igi", "qa.inf", "qa.ing", "qa.inh", "qa.ini", "qa.inj",
+            "qa.ink", "qa.inl", "qa.igj", "qa.inn",
+            "py.iho", "py.ige", "py.igi", "py.igj", "py.ihp", "py.ihq",
+            "py.ihr",
+            "pw.ige", "pw.igf", "pw.igg", "pw.igi", "pw.igj", "pw.igk",
+            "pw.igl",
             "Monster.icv", "Monster.idz", "Monster.igt", "Monster.ico", "Monster.icp", "Monster.icx",
             "Monster.idl", "Monster.idm", "Monster.igu", "Monster.igv", "Monster.igw", "Monster.igx",
             "Monster.igy", "Monster.igz", "Monster.iha", "Monster.iel", "Monster.ihb", "Monster.ihc",
             "Monster.ihd", "Monster.ihe", "Monster.ihf", "Monster.ihg", "Monster.ihh", "Monster.ihi",
             "Monster.ifm", "Monster.ihj", "Monster.ihk", "Monster.ihl", "Monster.ihm",
-            "PriestHeal.nti", "PriestHeal.baru", "PriestHeal.barv", "PriestHeal.ntj",
-            "HeroActiveSkill.nth", "HeroActiveSkill.bapn", "HeroActiveSkill.bapo",
-            "chi.bbmk", "chi.nay", "chi.bbmr", "chi.bbmq", "chi.bbmm", "chi.bbmo",
-            "chi.nzt", "chi.ikw", "chi.bbmp", "chi.bpc", "chi.ldt",
+            "PriestHeal.ntk", "PriestHeal.basq", "PriestHeal.basr", "PriestHeal.ntl",
+            "HeroActiveSkill.ntj", "HeroActiveSkill.baqj", "HeroActiveSkill.baqk",
+            "chj.bbng", "chj.bbnh", "chj.bbni", "chj.bbnj", "chj.bbnk", "chj.bbnl",
+            "chj.bbnm", "chj.bbnn",
         };
 
         private static readonly Dictionary<string, int> Counts = new Dictionary<string, int>();

@@ -10,7 +10,7 @@ Every setting can be changed in game. The interface text follows the game's lang
 
 **Read-only statistics. It never modifies any game value.**
 
-Built for game **1.4.0** with BepInEx **6.0.0-be.785**. If you upgraded from game 1.3.2, update the plugin to **0.4.3**.
+Built for game **1.4.2** with BepInEx **6.0.0-be.785**. If damage totals still appear but hero names, critical hits or skill details are missing after the game update, install plugin **0.4.4**.
 
 If you ran plugin 0.4.1 on game 1.3.2, it may have turned off **Split by stage**. Turn it back on in the plugin settings to record a separate encounter for each stage.
 
