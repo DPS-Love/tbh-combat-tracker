@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "latest": {
-    "version": "0.4.3",
-    "gameVersion": "1.4.0",
-    "url": "https://github.com/DPS-Love/tbh-combat-tracker/releases/tag/v0.4.3",
-    "download": "https://github.com/DPS-Love/tbh-combat-tracker/releases/download/v0.4.3/TbhCombatTracker-v0.4.3.zip",
-    "sha256": "25982d1cf4fb178f9b5b0cf0bd504fc748487835c0e377cde3eba90a2675acfb",
+    "version": "0.4.4",
+    "gameVersion": "1.4.2",
+    "url": "https://github.com/DPS-Love/tbh-combat-tracker/releases/tag/v0.4.4",
+    "download": "https://github.com/DPS-Love/tbh-combat-tracker/releases/download/v0.4.4/TbhCombatTracker-v0.4.4.zip",
+    "sha256": "44b924c3175a1887e9f2c6d5f71867965d4b52882de3906bf5623372fe4c4ec5",
     "critical": false,
     "notes": {
-      "zh": "适配游戏 1.4.0，恢复输出、承伤、治疗统计和技能明细",
-      "en": "Restores damage, healing and skill breakdowns on game 1.4.0"
+      "zh": "适配游戏 1.4.2，恢复英雄名称、暴击和技能明细，修复牧师治疗归因",
+      "en": "Restores hero names, critical hits and skill details on game 1.4.2 and fixes Priest healing attribution"
     }
   },
   "broken": [
